@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>SEAM Quest — Pixel Edition</title>
+<style>
+  :root{
+    --bg:#0b0f1a;
+    --ui:#0f1724;
+    --accent:#66f0ff;
+    --muted:#9aa6b2;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#05060a 0%, #0b0f1a 50%, #07101a 100%);font-family:Inter,system-ui,Arial;}
+  .wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;}
+  header{width:100%;max-width:980px;color:white;padding:12px 16px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;}
+  header h1{font-size:18px;margin:0;letter-spacing:0.6px}
+  header .sub{font-size:12px;color:var(--muted)}
+  #gameContainer{width:100%;max-width:980px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.15));border-radius:12px;padding:12px;box-sizing:border-box;box-shadow:0 8px 30px rgba(2,6,23,0.6);}
+  #viewport{display:block;margin:0 auto;background:#000;border:6px solid rgba(255,255,255,0.03);border-radius:8px; image-rendering: pixelated;}
+  #ui{color:white;padding:12px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  #inventory{font-size:14px}
+  #message{font-family:monospace;background:rgba(255,255,255,0.02);padding:8px;border-radius:8px;color:var(--accent);min-width:220px}
+  .controls{display:flex;gap:8px;align-items:center}
+  /* Touch controls for mobile */
+  .dpad{display:none;margin-top:10px;gap:8px;}
+  .btn{background:rgba(255,255,255,0.03);border-radius:8px;padding:10px 14px;color:white;font-weight:600;cursor:pointer;user-select:none}
+  .btn:active{transform:translateY(1px)}
+  @media (max-width:720px){
+    #viewport{width:92vw;height:92vw;max-width:520px;max-height:520px}
+    .dpad{display:flex;flex-direction:column;align-items:center;}
+    .dpad .row{display:flex;gap:8px;}
+    .btn.touch{padding:18px 20px;border-radius:14px}
+    header h1{font-size:16px}
+  }
+  /* Pixel-style small text */
+  .pixel{font-family:monospace;letter-spacing:0.6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>SEAM Quest — Pixel Edition</h1>
+      <div class="sub">Play as Sans — Unite EA (Hard Drive) & SM (Paintbrush) to form SEAM</div>
+    </div>
+    <div class="sub">Use Arrow Keys / WASD (or touch controls below)</div>
+  </header>
+
+  <div id="gameContainer">
+    <canvas id="viewport" width="320" height="320"></canvas>
+
+    <div id="ui">
+      <div id="inventory" class="pixel">Inventory: <span id="invDrive">—</span> | <span id="invBrush">—</span></div>
+      <div id="message" class="pixel">Level 1 — EA: Tech Lab</div>
+      <div class="controls">
+        <button id="restart" class="btn">Restart</button>
+        <button id="mute" class="btn">Mute</button>
+      </div>
+    </div>
+
+    <!-- Touch controls -->
+    <div class="dpad" style="justify-content:center;">
+      <div class="row">
+        <div class="btn touch" id="upBtn">▲</div>
+      </div>
+      <div class="row">
+        <div class="btn touch" id="leftBtn">◀</div>
+        <div class="btn touch" id="downBtn">▼</div>
+        <div class="btn touch" id="rightBtn">▶</div>
+      </div>
+    </div>
+  </div>
+
+  <footer style="color:var(--muted);margin-top:12px;font-size:13px;max-width:980px;text-align:center;">
+    SEAM Quest — EA (Tech) • SM (Animation) • SEAM (Fusion). Built with HTML5 Canvas.
+  </footer>
+</div>
+
+<script>
+/* ========= SEAM Quest - HTML5 Canvas (Pixel styled, 3 levels) =========
+   - Player: "Sans" pixel-drawn using rectangles (no external images)
+   - 3 Levels:
+     1) EA (Hard Drive collectible)
+     2) SM (Paintbrush collectible)
+     3) SEAM (bring both to Fusion Orb)
+   - Movement: arrow keys / WASD (plus touch buttons)
+   - Simple enemies & collision
+   - Pixelated scale with crisp rendering
+*/
+
+// canvas & context
+const canvas = document.getElementById('viewport');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+// virtual resolution (game pixels)
+const W = 32, H = 32;              // internal pixel grid
+let scale = Math.floor(canvas.width / W); // will update on resize
+canvas.style.imageRendering = 'pixelated';
+
+// game state
+let state = {
+  level: 0,
+  levels: [],
+  player: { x: 2, y: 16, w:1, h:2, vx:0, vy:0, speed:4 },
+  keys: {},
+  inventory: { drive:false, brush:false },
+  paused:false,
+  mute:false
+};
+
+// pixel palette
+const P = {
+  bg0: '#0b0f1a',
+  lab: '#071024',
+  studio: '#111824',
+  seam: '#08121d',
+  sansJacket: '#2b84ff',
+  sansBones: '#f6f7f6',
+  hardDrive: '#d0d6ff',
+  paintbrush: '#ffd36a',
+  enemy: '#ff4f4f',
+  orb: '#9bffd8',
+  tile: '#0f1724',
+  accent: '#66f0ff'
+};
+
+// helper: clamp
+const clamp = (v,a,b)=> Math.max(a,Math.min(b,v));
+
+// build levels
+function makeLevels(){
+  const L = [];
+
+  // Level 1 - EA (tech lab)
+  L.push({
+    name:'Level 1 — EA: Tech Lab',
+    bg:P.lab,
+    enemies: [
+      {x:10,y:8,w:2,h:1,dir:1,range:6,speed:1},
+      {x:20,y:20,w:2,h:1,dir:-1,range:8,speed:1}
+    ],
+    item: {type:'drive',x:28,y:4,col:P.hardDrive},
+    start:{x:2,y:16}
+  });
+
+  // Level 2 - SM (animation studio)
+  L.push({
+    name:'Level 2 — SM: Animation Studio',
+    bg:P.studio,
+    enemies: [
+      {x:8,y:6,w:1,h:1,dir:1,range:4,speed:0.7},
+      {x:18,y:14,w:1,h:1,dir:-1,range:7,speed:0.9},
+      {x:24,y:22,w:1,h:1,dir:1,range:5,speed:0.6}
+    ],
+    item: {type:'brush',x:29,y:26,col:P.paintbrush},
+    start:{x:2,y:2}
+  });
+
+  // Level 3 - SEAM Fusion Chamber
+  L.push({
+    name:'Level 3 — SEAM: Fusion Chamber',
+    bg:P.seam,
+    enemies: [
+      {x:12,y:10,w:2,h:1,dir:1,range:10,speed:1.1},
+      {x:22,y:6,w:1,h:1,dir:-1,range:6,speed:0.9}
+    ],
+    item: {type:'fusionOrb',x:16,y:8,col:P.orb},
+    start:{x:16,y:28}
+  });
+
+  return L;
+}
+
+// init
+state.levels = makeLevels();
+resetLevel(0);
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// Game Loop
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.05, (now-last)/1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// update
+function update(dt){
+  if(state.paused) return;
+  handleInput(dt);
+  updateEnemies(dt);
+  checkCollisions();
+}
+
+// input handling
+const keysDown = {};
+window.addEventListener('keydown', e=>{
+  keysDown[e.key.toLowerCase()] = true;
+  state.keys[e.key.toLowerCase()] = true;
+  // prevent scroll for arrows
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+});
+window.addEventListener('keyup', e=>{
+  keysDown[e.key.toLowerCase()] = false;
+  state.keys[e.key.toLowerCase()] = false;
+});
+
+// touch controls
+const upBtn = document.getElementById('upBtn');
+const downBtn = document.getElementById('downBtn');
+const leftBtn = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+function touchDown(k){ state.keys[k]=true; }
+function touchUp(k){ state.keys[k]=false; }
+[['up','w','ArrowUp',upBtn],['down','s','ArrowDown',downBtn],['left','a','ArrowLeft',leftBtn],['right','d','ArrowRight',rightBtn]].forEach(([k1,k2,k3,el])=>{
+  if(!el) return;
+  el.addEventListener('touchstart',e=>{ e.preventDefault(); touchDown(k1); });
+  el.addEventListener('touchend',e=>{ e.preventDefault(); touchUp(k1); });
+  el.addEventListener('mousedown',e=>{ e.preventDefault(); touchDown(k1); });
+  el.addEventListener('mouseup',e=>{ e.preventDefault(); touchUp(k1); });
+});
+
+// movement & physics
+function handleInput(dt){
+  const speed = state.player.speed;
+  let dx=0, dy=0;
+  if(state.keys['arrowleft']||state.keys['a']) dx -= 1;
+  if(state.keys['arrowright']||state.keys['d']) dx += 1;
+  if(state.keys['arrowup']||state.keys['w']) dy -= 1;
+  if(state.keys['arrowdown']||state.keys['s']) dy += 1;
+
+  // normalize diagonal
+  if(dx!==0 && dy!==0){
+    dx *= Math.SQRT1_2;
+    dy *= Math.SQRT1_2;
+  }
+
+  state.player.x += dx * speed * dt * 10;
+  state.player.y += dy * speed * dt * 10;
+
+  // bounds
+  state.player.x = clamp(state.player.x, 0, W - state.player.w);
+  state.player.y = clamp(state.player.y, 0, H - state.player.h);
+}
+
+// enemies update
+function updateEnemies(dt){
+  const lvl = state.levels[state.level];
+  lvl.enemies.forEach(e=>{
+    e.t = e.t || 0;
+    e.t += dt * e.speed;
+    // simple horizontal patrol
+    const base = e.baseX ?? e.x;
+    if(e.baseX === undefined) e.baseX = e.x;
+    e.x = e.baseX + Math.sin(e.t) * e.range;
+  });
+}
+
+// collision helpers
+function rectsOverlap(a,b){
+  return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+}
+
+// check collisions: player vs enemies/items
+function checkCollisions(){
+  const lvl = state.levels[state.level];
+  const p = {x:state.player.x, y:state.player.y, w:state.player.w, h:state.player.h};
+
+  // enemies collision -> reset level
+  for(let e of lvl.enemies){
+    const r = {x:e.x,y:e.y,w:e.w,h:e.h};
+    if(rectsOverlap(p,r)){
+      // respawn with a small flash
+      flashMessage('Ouch! You were hit! Restarting level...');
+      setTimeout(()=> resetLevel(state.level), 300);
+      return;
+    }
+  }
+
+  // item interactions
+  const item = lvl.item;
+  if(item){
+    const itRect = {x:item.x, y:item.y, w:1, h:1};
+    if(rectsOverlap(p,itRect)){
+      if(item.type === 'drive' && !state.inventory.drive){
+        state.inventory.drive = true;
+        document.getElementById('invDrive').textContent = 'Hard Drive';
+        flashMessage('Collected Hard Drive! Proceed to Level 2.');
+        // move to next level after short delay
+        setTimeout(()=> nextLevel(), 600);
+      } else if(item.type === 'brush' && !state.inventory.brush){
+        state.inventory.brush = true;
+        document.getElementById('invBrush').textContent = 'Paintbrush';
+        flashMessage('Collected Paintbrush! Proceed to Level 3.');
+        setTimeout(()=> nextLevel(), 600);
+      } else if(item.type === 'fusionOrb'){
+        // only allow fusion if both items present
+        if(state.inventory.drive && state.inventory.brush){
+          // victory
+          flashMessage('You united EA & SM — SEAM is born! 🎉');
+          showVictory();
+        } else {
+          flashMessage('You need Hard Drive & Paintbrush to activate the Fusion Orb.');
+        }
+      }
+      // remove item visually if collected from non-fusion levels
+      if(item.type === 'drive' || item.type === 'brush'){
+        lvl.item = null; // consumed when collected
+      }
+    }
+  }
+}
+
+// level helpers
+function resetLevel(index){
+  state.level = index;
+  const lvl = state.levels[index];
+  // reset player pos
+  state.player.x = lvl.start.x;
+  state.player.y = lvl.start.y;
+  // reset enemy base positions
+  lvl.enemies.forEach(e=>{
+    e.baseX = e.x;
+    e.t = 0;
+  });
+  // UI
+  document.getElementById('message').textContent = lvl.name;
+  document.getElementById('invDrive').textContent = state.inventory.drive ? 'Hard Drive' : '—';
+  document.getElementById('invBrush').textContent = state.inventory.brush ? 'Paintbrush' : '—';
+}
+
+function nextLevel(){
+  if(state.level < state.levels.length - 1){
+    resetLevel(state.level + 1);
+  }
+}
+
+// flash ephemeral message
+let flashTimer = null;
+function flashMessage(txt){
+  const el = document.getElementById('message');
+  el.textContent = txt;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(()=>{
+    el.textContent = state.levels[state.level].name;
+  }, 2200);
+}
+
+// victory
+function showVictory(){
+  state.paused = true;
+  // big pixel message overlay
+  setTimeout(()=> {
+    // draw overlay text and stop game loop visually
+    drawVictoryScreen();
+  }, 120);
+}
+
+// draw functions (pixel-art using rectangles)
+function render(){
+  // scale computed to fill canvas while keeping integer pixel scale
+  ctx.fillStyle = P.bg;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  const lvl = state.levels[state.level];
+
+  // background
+  drawBg(lvl);
+
+  // draw grid elements scaled to pixel units
+  // draw items (if present)
+  if(lvl.item){
+    drawItem(lvl.item);
+  }
+
+  // draw enemies
+  lvl.enemies.forEach(e => drawEnemy(e));
+
+  // draw player (Sans)
+  drawSans(state.player.x, state.player.y);
+
+  // draw small HUD (inventory icons)
+  drawHud();
+}
+
+// background drawing (simple pixel patterns)
+function drawBg(lvl){
+  // fill
+  ctx.fillStyle = lvl.bg;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // subtle grid lines / tiles
+  ctx.fillStyle = P.tile;
+  for(let gx=0; gx<W; gx+=4){
+    for(let gy=0; gy<H; gy+=4){
+      if((gx+gy)%8===0){
+        fillCell(gx,gy,3,3, shade(lvl.bg, -8));
+      }
+    }
+  }
+}
+
+// draw items
+function drawItem(item){
+  if(item.type === 'drive'){
+    // small 2x2 pixel hard drive (silver)
+    fillCell(item.x, item.y, 2, 2, item.col);
+    fillCell(item.x, item.y+2, 2, 1, '#9aa8ff');
+  } else if(item.type === 'brush'){
+    // brush: handle + rounded tip
+    fillCell(item.x, item.y, 1, 2, '#7b3f14');
+    fillCell(item.x-1, item.y, 3, 1, item.col);
+    fillCell(item.x-1, item.y-1, 1, 1, '#ff8fb7');
+  } else if(item.type === 'fusionOrb'){
+    // orb: 3x3 glowing
+    fillCell(item.x-1, item.y-1, 3, 3, item.col);
+    fillCell(item.x, item.y, 1, 1, '#ffffff');
+  }
+}
+
+// draw enemies (simple rectangles)
+function drawEnemy(e){
+  fillCell(Math.round(e.x), Math.round(e.y), e.w, e.h, P.enemy);
+  // small eye pixel
+  fillCell(Math.round(e.x)+Math.floor(e.w/2), Math.round(e.y), 1, 1, '#000');
+}
+
+// draw Sans (pixel-sprite built via rectangles)
+function drawSans(px, py){
+  // scale px/py to integer grid coords
+  const x = Math.round(px), y = Math.round(py);
+
+  // draw from top-left of player tile (w=1,h=2)
+  // We'll draw a compact 4x6 pixel "Sans-like" sprite scaled to game pixels
+  const sx = x*1, sy = y*1;
+
+  // head (2x2 white)
+  fillCell(sx, sy, 2, 2, P.sansBones);
+  // eye sockets
+  fillCell(sx+1, sy+1, 1, 1, '#000'); // one eye
+  // jacket (3x3)
+  fillCell(sx-1, sy+2, 4, 1, P.sansJacket);
+  fillCell(sx-1, sy+3, 4, 1, P.sansJacket);
+  fillCell(sx-1, sy+4, 4, 1, P.sansJacket);
+  // legs (2x1)
+  fillCell(sx, sy+5, 1, 1, '#222');
+  fillCell(sx+1, sy+5, 1, 1, '#222');
+}
+
+// draw HUD
+function drawHud(){
+  // small icon previews on the canvas corners (optional)
+  // (we rely mostly on DOM for inventory)
+}
+
+// utility: fill a logical cell rectangle (in world pixel units)
+function fillCell(gx, gy, gw, gh, color){
+  const s = scale;
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(gx * s), Math.round(gy * s), Math.round(gw * s), Math.round(gh * s));
+}
+
+// shade hex color (simple)
+function shade(hex, amt){
+  // hex -> rgb
+  const c = hex.replace('#','');
+  let r = parseInt(c.substring(0,2),16);
+  let g = parseInt(c.substring(2,4),16);
+  let b = parseInt(c.substring(4,6),16);
+  r = clamp(Math.round(r + amt),0,255);
+  g = clamp(Math.round(g + amt),0,255);
+  b = clamp(Math.round(b + amt),0,255);
+  return '#' + [r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+
+// canvas scaling (integer scale to keep pixel crisp)
+function resizeCanvas(){
+  const parentW = Math.min(window.innerWidth - 48, 980);
+  // pick canvas display size: keep square
+  const display = Math.min(parentW, 520);
+  canvas.style.width = display + 'px';
+  canvas.style.height = display + 'px';
+  // compute integer scale (canvas internal pixel size stays W x H)
+  scale = Math.floor(display / W);
+  if(scale < 4) scale = Math.max(2, Math.floor(display / W));
+  // set internal canvas pixels to W * scale for crispness
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+}
+
+// Restart & UI events
+document.getElementById('restart').addEventListener('click', ()=>{
+  state.inventory = { drive:false, brush:false };
+  document.getElementById('invDrive').textContent = '—';
+  document.getElementById('invBrush').textContent = '—';
+  state.paused = false;
+  resetLevel(0);
+});
+
+document.getElementById('mute').addEventListener('click', ()=>{
+  state.mute = !state.mute;
+  document.getElementById('mute').textContent = state.mute ? 'Unmute' : 'Mute';
+});
+
+// Victory screen
+function drawVictoryScreen(){
+  // large overlay
+  const s = scale;
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // draw pixel text large (using rectangles to emulate pixel font)
+  const lines = [
+    'YOU UNITED EA & SM',
+    'SEAM TECHNOLOGY ENTERPRISES',
+    'THE SUPERCOMPANY IS BORN!'
+  ];
+  ctx.fillStyle = P.accent;
+  ctx.font = Math.round(8*s) + 'px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(lines[0], canvas.width/2, canvas.height/2 - 10*s);
+  ctx.fillText(lines[1], canvas.width/2, canvas.height/2 + 2*s);
+  ctx.fillText(lines[2], canvas.width/2, canvas.height/2 + 14*s);
+}
+
+// set initial message
+document.getElementById('message').textContent = state.levels[state.level].name;
+
+// small keyboard to HTML mapping is already done via state.keys
+// but to help progression: automatically place Fusion Orb item in Level 3 (does not require being picked up)
+(function ensureFusionOrb(){
+  const lvl3 = state.levels[2];
+  lvl3.item = {type:'fusionOrb', x:lvl3.item ? lvl3.item.x : 16, y:lvl3.item ? lvl3.item.y : 8, col:P.orb};
+})();
+
+// Start game loop already started above
+
+// small tweak: show level 3 only after both items collected
+// (we handle that by progressing levels only when items collected)
+
+</script>
+</body>
+</html>
